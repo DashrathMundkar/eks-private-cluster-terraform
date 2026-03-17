@@ -167,19 +167,4 @@ aws eks describe-cluster --name <cluster_name> --region <aws_region> --query 'cl
 cd terraform
 terraform destroy
 ```
-
-## Safe GitHub publishing checklist
-
-Before pushing this repo publicly:
-
-- Do not commit local state/cache files (`terraform.tfstate`, `.terraform/`, crash logs)
-- Do not commit real `terraform.tfvars`
-- Remove machine-specific local paths and sensitive values
-- Keep `.idea/` and local secret files out of Git
-
-Quick check:
-
-```bash
-git status
-```
-
+Thank you feel free to reach out if you have any questions or suggestions for improvements!

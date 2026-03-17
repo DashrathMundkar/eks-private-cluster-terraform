@@ -1,14 +1,14 @@
 # Private EKS Cluster with Bastion Access (Terraform)
 
-This repository provisions a private Amazon EKS cluster and a bastion host in a separate access VPC, connected through VPC peering. The bastion is used to run `kubectl` against the private EKS API endpoint.
+This repository provisions a private Amazon EKS cluster and a bastion host in a separate hub VPC, connected through VPC peering. The bastion is used to run `kubectl` against the private EKS API endpoint.
 
-This can be extended to include additional resources in the access VPC (e.g. CI/CD runners, monitoring agents) that need secure access to the EKS cluster without exposing the API publicly. 
+This can be extended to include additional resources in the hub VPC (e.g. CI/CD runners, monitoring agents) that need secure access to the EKS cluster without exposing the API publicly.
 
 Furture improvements could include:
-- Extend the access with site-to-site VPN or AWS Client VPN for secure access from on-prem or remote users without needing a bastion host.
-- Adding a private hosted zone and Route 53 resolver rules for EKS API DNS resolution from the access VPC
+- Extend the hub with site-to-site VPN or AWS Client VPN for secure access from on-prem or remote users without needing a bastion host.
+- Adding a private hosted zone and Route 53 resolver rules for EKS API DNS resolution from the hub VPC
 - Automating cluster configuration and application deployment with Terraform or other tools (e.g. Helm, ArgoCD)
-- Adding monitoring and logging resources (e.g. CloudWatch, Prometheus) in the access VPC with secure access to the cluster
+- Adding monitoring and logging resources (e.g. CloudWatch, Prometheus) in the hub VPC with secure access to the cluster
 - Implementing a more robust bastion setup with auto-scaling, health checks, and failover
 - Adding support for multiple environments (e.g. staging, production) with separate VPCs and clusters managed in the same Terraform codebase
 - Adding documentation and scripts for common tasks (e.g. connecting to bastion, configuring kubectl, deploying sample applications) to make it easier for users to get started with the setup
@@ -20,14 +20,14 @@ Furture improvements could include:
   - 2 public subnets (for NAT gateway)
   - Internet Gateway + NAT Gateway
   - Route tables and subnet associations
-- Access VPC with:
+- Hub VPC with:
   - 2 public subnets
   - Internet Gateway
   - Bastion EC2 instance for SSH and cluster administration
-- VPC peering between Access VPC and EKS VPC
+- VPC peering between Hub VPC and EKS VPC
 - EKS control plane with private endpoint enabled (`public` endpoint disabled)
 - Managed node group in private subnets
-- Security rule allowing EKS API access (TCP 443) from the Access VPC CIDR
+- Security rule allowing EKS API access (TCP 443) from the Hub VPC CIDR
 
 Infrastructure files are under `terraform/`.
 
@@ -87,14 +87,14 @@ Edit `terraform/terraform.tfvars` with your values.
 
 Current variables used:
 
-- `vpc_cidr_range`
+- `eks_vpc_cidr_range`
 - `private_subnet_cidr`
 - `public_subnet_cidr`
 - `aws_region`
 - `cluster_name`
 - `cluster_version`
-- `access_vpc_cidr_range`
-- `access_subnet_cidr`
+- `hub_vpc_cidr_range`
+- `hub_subnet_cidr`
 - `public_key_path`
 
 Important:
@@ -147,12 +147,12 @@ If you get errors like `dial tcp 10.x.x.x:443: i/o timeout` when running `kubect
 1. Check EKS endpoint mode in `terraform/eks.tf`:
    - `endpoint_private_access = true`
    - `endpoint_public_access = false`
-2. Verify EKS control plane SG ingress for TCP 443 from `access_vpc_cidr_range`.
+2. Verify EKS control plane SG ingress for TCP 443 from `hub_vpc_cidr_range`.
 3. Verify peering is active and routes exist both ways:
-   - Access VPC route table -> EKS VPC CIDR via peering
-   - EKS VPC route tables -> Access VPC CIDR via peering
+   - Hub VPC route table -> EKS VPC CIDR via peering
+   - EKS VPC route tables -> Hub VPC CIDR via peering
 4. Confirm DNS support/hostnames are enabled on both VPCs and peering DNS resolution options are enabled.
-5. Confirm bastion private IP is inside `access_vpc_cidr_range`.
+5. Confirm bastion private IP is inside `hub_vpc_cidr_range`.
 
 Useful checks:
 

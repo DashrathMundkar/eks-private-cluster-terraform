@@ -2,6 +2,17 @@
 
 This repository provisions a private Amazon EKS cluster and a bastion host in a separate access VPC, connected through VPC peering. The bastion is used to run `kubectl` against the private EKS API endpoint.
 
+This can be extended to include additional resources in the access VPC (e.g. CI/CD runners, monitoring agents) that need secure access to the EKS cluster without exposing the API publicly. 
+
+Furture improvements could include:
+- Extend the access with site-to-site VPN or AWS Client VPN for secure access from on-prem or remote users without needing a bastion host.
+- Adding a private hosted zone and Route 53 resolver rules for EKS API DNS resolution from the access VPC
+- Automating cluster configuration and application deployment with Terraform or other tools (e.g. Helm, ArgoCD)
+- Adding monitoring and logging resources (e.g. CloudWatch, Prometheus) in the access VPC with secure access to the cluster
+- Implementing a more robust bastion setup with auto-scaling, health checks, and failover
+- Adding support for multiple environments (e.g. staging, production) with separate VPCs and clusters managed in the same Terraform codebase
+- Adding documentation and scripts for common tasks (e.g. connecting to bastion, configuring kubectl, deploying sample applications) to make it easier for users to get started with the setup
+
 ## What this creates
 
 - EKS VPC with:

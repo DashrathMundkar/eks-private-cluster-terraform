@@ -15,6 +15,6 @@ terraform/crash.log
 terraform/crash.*.log
 
 # Keep local input values out of Git
-terraform/terraform.tfvars
+
 *.auto.tfvars
 

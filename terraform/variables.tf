@@ -1,4 +1,4 @@
-variable "vpc_cidr_range" {
+variable "eks_vpc_cidr_range" {
   type = string
 }
 
@@ -22,11 +22,11 @@ variable "cluster_version" {
   type = string
 }
 
-variable "access_vpc_cidr_range" {
+variable "hub_vpc_cidr_range" {
   type = string
 }
 
-variable "access_subnet_cidr" {
+variable "hub_subnet_cidr" {
   type = list(string)
 }
 

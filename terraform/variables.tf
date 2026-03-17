@@ -21,3 +21,15 @@ variable "cluster_name" {
 variable "cluster_version" {
   type = string
 }
+
+variable "access_vpc_cidr_range" {
+  type = string
+}
+
+variable "access_subnet_cidr" {
+  type = list(string)
+}
+
+variable "public_key_path" {
+  type = string
+}

@@ -10,6 +10,9 @@ locals {
   }
 }
 
+# ------------------------------
+# EKS VPC
+# ------------------------------
 resource "aws_vpc" "eks_vpc" {
   cidr_block           = var.vpc_cidr_range
   enable_dns_hostnames = true
@@ -46,10 +49,9 @@ resource "aws_subnet" "public_subnet" {
     "kubernetes.io/role/elb"                    = "1"
   }
 }
-
-# ------------------------------
-# Internet Gateway, NAT, Elastic IP for NAT Gateway
-# ------------------------------
+# -----------------------------------------------
+# Deploy Internet Gateway, NAT, Elastic IP for NAT Gateway
+# -----------------------------------------------
 resource "aws_internet_gateway" "internet_gateway" {
   vpc_id = aws_vpc.eks_vpc.id
 
@@ -118,23 +120,48 @@ resource "aws_route_table_association" "private" {
   route_table_id = aws_route_table.private.id
 }
 
-# ------------------------------
-# Security Group for EKS cluster
-# ------------------------------
-resource "aws_security_group" "eks_cluster" {
-  name        = "${var.cluster_name}-cluster-sg"
-  description = "EKS cluster security group"
+#--------------------------------
+# VPC Peering between EKS VPC and Access VPC
+#--------------------------------
+resource "aws_vpc_peering_connection" "eks_access_peering" {
   vpc_id      = aws_vpc.eks_vpc.id
-
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
+  peer_vpc_id = aws_vpc.access_vpc.id
+  auto_accept = true
 
   tags = {
-    Name = "${var.cluster_name}-cluster-sg"
+    Name = "${var.cluster_name}-eks-access-peering"
   }
 }
+
+# Allow DNS resolution of private names across the peering (both directions)
+resource "aws_vpc_peering_connection_options" "eks_requester_options" {
+  vpc_peering_connection_id = aws_vpc_peering_connection.eks_access_peering.id
+
+  requester {
+    allow_remote_vpc_dns_resolution = true
+  }
+}
+
+resource "aws_vpc_peering_connection_options" "eks_accepter_options" {
+  vpc_peering_connection_id = aws_vpc_peering_connection.eks_access_peering.id
+
+  accepter {
+    allow_remote_vpc_dns_resolution = true
+  }
+}
+
+# Route from EKS VPC private route table to Access VPC over peering
+resource "aws_route" "eks_private_to_access_vpc" {
+  route_table_id            = aws_route_table.private.id
+  destination_cidr_block    = var.access_vpc_cidr_range
+  vpc_peering_connection_id = aws_vpc_peering_connection.eks_access_peering.id
+}
+
+# Route from EKS VPC public route table to Access VPC over peering
+resource "aws_route" "eks_public_to_access_vpc" {
+  route_table_id            = aws_route_table.public.id
+  destination_cidr_block    = var.access_vpc_cidr_range
+  vpc_peering_connection_id = aws_vpc_peering_connection.eks_access_peering.id
+}
+
 

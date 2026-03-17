@@ -1,8 +1,26 @@
-# EKS + Istio on AWS (Terraform)
+# Private EKS Cluster with Bastion Access (Terraform)
 
-This project provisions an AWS EKS cluster and networking with Terraform, then deploys NGINX with Istio routing manifests.
+This repository provisions a private Amazon EKS cluster and a bastion host in a separate access VPC, connected through VPC peering. The bastion is used to run `kubectl` against the private EKS API endpoint.
 
-## Project structure
+## What this creates
+
+- EKS VPC with:
+  - 2 private subnets (for worker nodes)
+  - 2 public subnets (for NAT gateway)
+  - Internet Gateway + NAT Gateway
+  - Route tables and subnet associations
+- Access VPC with:
+  - 2 public subnets
+  - Internet Gateway
+  - Bastion EC2 instance for SSH and cluster administration
+- VPC peering between Access VPC and EKS VPC
+- EKS control plane with private endpoint enabled (`public` endpoint disabled)
+- Managed node group in private subnets
+- Security rule allowing EKS API access (TCP 443) from the Access VPC CIDR
+
+Infrastructure files are under `terraform/`.
+
+## Repository structure
 
 ```text
 .
@@ -10,37 +28,53 @@ This project provisions an AWS EKS cluster and networking with Terraform, then d
 │   ├── providers.tf
 │   ├── variables.tf
 │   ├── vpc.tf
+│   ├── jumpboxvm.tf
 │   ├── eks.tf
 │   ├── outputs.tf
 │   └── terraform.tfvars
-└── k8s/
-    ├── nginx.yaml
-    ├── istio-ingressgateway.yaml
-    ├── gateway.yaml
-    └── virtual-service.yaml
+└── .gitignore
 ```
 
-## 1) Prerequisites
+## Prerequisites
 
-Install and configure:
+Install these tools locally:
 
 - Terraform >= 1.5
 - AWS CLI v2
 - kubectl
-- Access to an AWS account with permissions to create VPC, IAM, and EKS resources
-- AWS CLI profile used in `terraform/providers.tf`
+- SSH client
 
-Verify tools:
+Verify:
 
 ```bash
 terraform version
 aws --version
 kubectl version --client
+ssh -V
 ```
 
-## 2) Review Terraform inputs
+## AWS credentials
 
-Open `terraform/terraform.tfvars` and confirm values:
+This project uses the AWS provider from `terraform/providers.tf`:
+
+```hcl
+provider "aws" {
+  region = var.aws_region
+}
+```
+
+Make sure your credentials are available before running Terraform, for example via profile or environment variables:
+
+```bash
+aws configure
+aws sts get-caller-identity
+```
+
+## Configure Terraform inputs
+
+Edit `terraform/terraform.tfvars` with your values.
+
+Current variables used:
 
 - `vpc_cidr_range`
 - `private_subnet_cidr`
@@ -48,128 +82,93 @@ Open `terraform/terraform.tfvars` and confirm values:
 - `aws_region`
 - `cluster_name`
 - `cluster_version`
+- `access_vpc_cidr_range`
+- `access_subnet_cidr`
+- `public_key_path`
 
-If needed, update values before deployment.
+Important:
+- `public_key_path` must point to an existing **public** SSH key (`.pub`) on your machine.
+- In `terraform/jumpboxvm.tf`, bastion SSH ingress is currently restricted to a fixed CIDR (`62.216.209.112/32`). Update this to your current public IP CIDR before apply.
 
-## 3) Deploy infrastructure with Terraform
+## Deploy
 
 ```bash
 cd terraform
 terraform init
-terraform fmt
+terraform fmt -recursive
 terraform validate
 terraform plan
 terraform apply
 ```
 
-When apply completes, Terraform outputs `cluster_endpoint` from `terraform/outputs.tf`.
+`terraform validate` has been run on the current configuration and is successful.
 
-## 4) Configure kubeconfig for the new cluster
+## Connect to bastion
 
-Run this from the repository root (replace placeholders from `terraform.tfvars`):
+After apply, get the bastion public IP:
 
 ```bash
-aws eks update-kubeconfig \
-  --region <aws_region> \
-  --name <cluster_name>
+cd terraform
+terraform output aws_instance_ip
 ```
 
-Quick check:
+SSH from your laptop:
 
 ```bash
+ssh -i ~/.ssh/<your-private-key> ubuntu@<bastion-public-ip>
+```
+
+## Configure kubectl on bastion
+
+From inside the bastion host:
+
+```bash
+aws configure
+aws eks update-kubeconfig --region <aws_region> --name <cluster_name>
 kubectl get nodes
+kubectl get ns
 ```
 
-## 5) Deploy Istio ingress components and routing manifests using NLB
+## Troubleshooting private endpoint timeout
 
-## Steps
+If you get errors like `dial tcp 10.x.x.x:443: i/o timeout` when running `kubectl` from bastion:
 
-### 5.1. Add and update the Istio Helm repository:
+1. Check EKS endpoint mode in `terraform/eks.tf`:
+   - `endpoint_private_access = true`
+   - `endpoint_public_access = false`
+2. Verify EKS control plane SG ingress for TCP 443 from `access_vpc_cidr_range`.
+3. Verify peering is active and routes exist both ways:
+   - Access VPC route table -> EKS VPC CIDR via peering
+   - EKS VPC route tables -> Access VPC CIDR via peering
+4. Confirm DNS support/hostnames are enabled on both VPCs and peering DNS resolution options are enabled.
+5. Confirm bastion private IP is inside `access_vpc_cidr_range`.
+
+Useful checks:
 
 ```bash
-helm repo add istio https://istio-release.storage.googleapis.com/charts
-helm repo update
+aws ec2 describe-vpc-peering-connections --filters Name=status-code,Values=active
+aws eks describe-cluster --name <cluster_name> --region <aws_region> --query 'cluster.resourcesVpcConfig'
 ```
 
-### 5.2. Create the Istio system namespace and install core components:
-
-```bash
-kubectl create namespace istio-system
-helm install istio-base istio/base -n istio-system
-helm install istiod istio/istiod -n istio-system
-kubectl get pods -n istio-system
-```
-
-### 5.3. Install the Istio ingress gateway:
-
-```bash
-helm install istio-ingressgateway istio/gateway -n istio-system
-kubectl get pods -n istio-system
-kubectl get svc -n istio-system istio-ingressgateway
-```
-you should see the `istio-ingressgateway` service of type `LoadBalancer` with an external IP pending. This is where we will add the NLB annotation to ensure it provisions an NLB instead of a classic ELB.
-
-Now add the NLB annotation to the `istio-ingressgateway` service:
-
-```
-kubectl patch svc istio-ingressgateway -n istio-system -p '{"metadata": {"annotations": {"service.beta.kubernetes.io/aws-load-balancer-type": "nlb"}}}'
-```
-
-### 5.4 Update your domain placeholders
-
-Edit both files and replace `ADD YOUR DOMAIN NAME HERE` with your real host:
-
-- `k8s/gateway.yaml`
-- `k8s/virtual-service.yaml`
-
-### 5.5 Create app namespace
-
-`k8s/nginx.yaml` uses namespace `nginx`, so create it first:
-
-```bash
-kubectl create namespace nginx
-```
-
-### 5.6 Apply manifests in order
-
-```bash
-kubectl apply -f k8s/nginx.yaml
-kubectl apply -f k8s/istio-ingressgateway.yaml
-kubectl apply -f k8s/gateway.yaml
-kubectl apply -f k8s/virtual-service.yaml
-```
-
-## 6) Verify deployment
-
-Check workloads and services:
-
-```bash
-kubectl get pods -n nginx
-kubectl get svc -n nginx
-kubectl get svc -n istio-system istio-ingressgateway
-kubectl get gateway -n istio-system
-kubectl get virtualservice -n istio-system
-```
-
-Get load balancer hostname:
-
-```bash
-kubectl get svc istio-ingressgateway -n istio-system -o wide
-```
-
-Then test route (after DNS points to the LB):
-
-```bash
-curl http://<your-domain>/myapp
-```
-
-## 7) Destroy infrastructure (when done)
+## Destroy
 
 ```bash
 cd terraform
 terraform destroy
 ```
 
-## Architecture diagram
+## Safe GitHub publishing checklist
 
-![arch.png](arch.png)
+Before pushing this repo publicly:
+
+- Do not commit local state/cache files (`terraform.tfstate`, `.terraform/`, crash logs)
+- Do not commit real `terraform.tfvars`
+- Remove machine-specific local paths and sensitive values
+- Keep `.idea/` and local secret files out of Git
+
+Quick check:
+
+```bash
+git status
+```
+
